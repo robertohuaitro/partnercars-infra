@@ -1,0 +1,174 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Nodos del cluster Docker Swarm de PartnerCars (1 manager y 2 workers) en la VPC por defecto
+
+Parameters:
+  MiIp:
+    Type: String
+    Description: IP publica desde la que se administra el cluster, en formato CIDR (por ejemplo 200.1.2.3/32)
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$'
+  NombreLlave:
+    Type: AWS::EC2::KeyPair::KeyName
+    Default: vockey
+  TipoManager:
+    Type: String
+    Default: t3.small
+  TipoWorker:
+    Type: String
+    Default: t3.medium
+  ImagenBase:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Resources:
+  GrupoSeguridad:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Nodos del cluster Swarm de PartnerCars
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Ref MiIp
+          Description: SSH de administracion
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+          Description: Entrada del API Gateway al edge, que exige la cabecera secreta
+        - IpProtocol: tcp
+          FromPort: 8025
+          ToPort: 8025
+          CidrIp: !Ref MiIp
+          Description: Bandeja web de Mailpit
+      Tags:
+        - Key: Name
+          Value: partnercars-swarm
+
+  IngresoGestion:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !GetAtt GrupoSeguridad.GroupId
+      SourceSecurityGroupId: !GetAtt GrupoSeguridad.GroupId
+      IpProtocol: tcp
+      FromPort: 2377
+      ToPort: 2377
+      Description: Gestion del cluster Swarm
+
+  IngresoNodosTcp:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !GetAtt GrupoSeguridad.GroupId
+      SourceSecurityGroupId: !GetAtt GrupoSeguridad.GroupId
+      IpProtocol: tcp
+      FromPort: 7946
+      ToPort: 7946
+      Description: Comunicacion entre nodos
+
+  IngresoNodosUdp:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !GetAtt GrupoSeguridad.GroupId
+      SourceSecurityGroupId: !GetAtt GrupoSeguridad.GroupId
+      IpProtocol: udp
+      FromPort: 7946
+      ToPort: 7946
+      Description: Comunicacion entre nodos
+
+  IngresoOverlay:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !GetAtt GrupoSeguridad.GroupId
+      SourceSecurityGroupId: !GetAtt GrupoSeguridad.GroupId
+      IpProtocol: udp
+      FromPort: 4789
+      ToPort: 4789
+      Description: Trafico de la red overlay (VXLAN)
+
+  PlantillaNodo:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: partnercars-nodo
+      LaunchTemplateData:
+        ImageId: !Ref ImagenBase
+        KeyName: !Ref NombreLlave
+        IamInstanceProfile:
+          Name: LabInstanceProfile
+        SecurityGroupIds:
+          - !GetAtt GrupoSeguridad.GroupId
+        MetadataOptions:
+          HttpTokens: required
+          HttpPutResponseHopLimit: 2
+          InstanceMetadataTags: enabled
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs:
+              VolumeSize: 16
+              VolumeType: gp3
+        UserData:
+          Fn::Base64: |
+            #!/bin/bash
+            TOKEN=$(curl -s -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+            NOMBRE=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/tags/instance/Name)
+            hostnamectl set-hostname "$NOMBRE"
+            dnf install -y docker
+            systemctl enable --now docker
+            usermod -aG docker ec2-user
+
+  Manager:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref TipoManager
+      LaunchTemplate:
+        LaunchTemplateId: !Ref PlantillaNodo
+        Version: !GetAtt PlantillaNodo.LatestVersionNumber
+      Tags:
+        - Key: Name
+          Value: partnercars-manager
+
+  Worker1:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref TipoWorker
+      LaunchTemplate:
+        LaunchTemplateId: !Ref PlantillaNodo
+        Version: !GetAtt PlantillaNodo.LatestVersionNumber
+      Tags:
+        - Key: Name
+          Value: partnercars-worker-1
+
+  Worker2:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref TipoWorker
+      LaunchTemplate:
+        LaunchTemplateId: !Ref PlantillaNodo
+        Version: !GetAtt PlantillaNodo.LatestVersionNumber
+      Tags:
+        - Key: Name
+          Value: partnercars-worker-2
+
+  IpElastica:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      InstanceId: !Ref Manager
+      Tags:
+        - Key: Name
+          Value: partnercars-manager
+
+Outputs:
+  ManagerIpPublica:
+    Description: Elastic IP del manager, destino del API Gateway y del despliegue
+    Value: !Ref IpElastica
+    Export:
+      Name: partnercars-manager-ip
+  ManagerIpPrivada:
+    Value: !GetAtt Manager.PrivateIp
+  Worker1IpPrivada:
+    Value: !GetAtt Worker1.PrivateIp
+  Worker2IpPrivada:
+    Value: !GetAtt Worker2.PrivateIp
+  GrupoSeguridadId:
+    Value: !GetAtt GrupoSeguridad.GroupId
+    Export:
+      Name: partnercars-sg-swarm

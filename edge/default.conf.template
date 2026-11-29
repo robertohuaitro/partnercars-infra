@@ -1,0 +1,42 @@
+resolver 127.0.0.11 valid=10s ipv6=off;
+
+server {
+    listen 80;
+
+    if ($http_x_origin_verify != "${ORIGIN_SECRET}") {
+        return 403;
+    }
+
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+    location ~ ^/(login|usuarios|roles)(/|$) {
+        set $destino http://auth:8181;
+        proxy_pass $destino;
+    }
+
+    location ~ ^/(marcas|vehiculos)(/|$) {
+        set $destino http://catalogo:8182;
+        proxy_pass $destino;
+    }
+
+    location ~ ^/(entidades-financieras|solicitudes)(/|$) {
+        set $destino http://financiamiento:8183;
+        proxy_pass $destino;
+    }
+
+    location ~ ^/(asesores|testimonios|preguntas-frecuentes)(/|$) {
+        set $destino http://contenido:8184;
+        proxy_pass $destino;
+    }
+
+    location ~ ^/(plantillas|notificaciones)(/|$) {
+        set $destino http://notificaciones:8185;
+        proxy_pass $destino;
+    }
+
+    location / {
+        return 404;
+    }
+}

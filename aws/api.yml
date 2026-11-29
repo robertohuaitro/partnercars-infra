@@ -1,0 +1,80 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: API Gateway HTTP que protege el cluster PartnerCars con una cabecera secreta y limites de trafico
+
+Parameters:
+  OrigenUrl:
+    Type: String
+    Description: URL del edge del cluster, por ejemplo http://200.1.2.3
+  OrigenSecreto:
+    Type: String
+    NoEcho: true
+    Description: Valor de la cabecera X-Origin-Verify que exige el edge
+
+Resources:
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: partnercars-api
+      ProtocolType: HTTP
+
+  IntegracionProxy:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: HTTP_PROXY
+      IntegrationMethod: ANY
+      IntegrationUri: !Sub "${OrigenUrl}/{proxy}"
+      PayloadFormatVersion: "1.0"
+      TimeoutInMillis: 15000
+      RequestParameters:
+        overwrite:header.X-Origin-Verify: !Ref OrigenSecreto
+
+  IntegracionPreguntas:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: HTTP_PROXY
+      IntegrationMethod: GET
+      IntegrationUri: !Sub "${OrigenUrl}/preguntas-frecuentes"
+      PayloadFormatVersion: "1.0"
+      TimeoutInMillis: 15000
+      RequestParameters:
+        overwrite:header.X-Origin-Verify: !Ref OrigenSecreto
+
+  RutaProxy:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: ANY /{proxy+}
+      Target: !Sub "integrations/${IntegracionProxy}"
+
+  RutaPreguntas:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /preguntas-frecuentes
+      Target: !Sub "integrations/${IntegracionPreguntas}"
+
+  Etapa:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn:
+      - RutaProxy
+      - RutaPreguntas
+    Properties:
+      ApiId: !Ref Api
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 500
+        ThrottlingBurstLimit: 1000
+      RouteSettings:
+        GET /preguntas-frecuentes:
+          ThrottlingRateLimit: 2
+          ThrottlingBurstLimit: 2
+
+Outputs:
+  ApiUrl:
+    Description: URL publica del API Gateway
+    Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com"
+    Export:
+      Name: partnercars-api-url

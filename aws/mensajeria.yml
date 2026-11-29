@@ -1,0 +1,33 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Cola de solicitudes de financiamiento para la pre-evaluacion asincrona, con su cola de mensajes fallidos
+
+Resources:
+  ColaFallidos:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: partnercars-solicitudes-dlq
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  ColaSolicitudes:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: partnercars-solicitudes
+      VisibilityTimeout: 180
+      MessageRetentionPeriod: 345600
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt ColaFallidos.Arn
+        maxReceiveCount: 3
+
+Outputs:
+  ColaSolicitudesUrl:
+    Value: !Ref ColaSolicitudes
+    Export:
+      Name: partnercars-cola-solicitudes-url
+  ColaSolicitudesArn:
+    Value: !GetAtt ColaSolicitudes.Arn
+    Export:
+      Name: partnercars-cola-solicitudes-arn
+  ColaFallidosUrl:
+    Value: !Ref ColaFallidos

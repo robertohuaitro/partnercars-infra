@@ -1,0 +1,84 @@
+name: partnercars
+
+services:
+  mysql:
+    image: mysql:8.4.7
+    environment:
+      MYSQL_ROOT_PASSWORD: root_pass_2026
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./db/create.sql:/docker-entrypoint-initdb.d/01-create.sql:ro
+    ports:
+      - "3306:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  mailpit:
+    image: axllent/mailpit:v1.33.1
+    ports:
+      - "8025:8025"
+
+  auth:
+    build: ../auth-service
+    image: partnercars/auth-service:local
+    ports:
+      - "8181:8181"
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/auth_db?allowPublicKeyRetrieval=true&useSSL=false
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  catalogo:
+    build: ../catalogo-service
+    image: partnercars/catalogo-service:local
+    ports:
+      - "8182:8182"
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/catalogo_db?allowPublicKeyRetrieval=true&useSSL=false
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  financiamiento:
+    build: ../financiamiento-service
+    image: partnercars/financiamiento-service:local
+    ports:
+      - "8183:8183"
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/financiamiento_db?allowPublicKeyRetrieval=true&useSSL=false
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  contenido:
+    build: ../contenido-service
+    image: partnercars/contenido-service:local
+    ports:
+      - "8184:8184"
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/contenido_db?allowPublicKeyRetrieval=true&useSSL=false
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  notificaciones:
+    build: ../notificaciones-service
+    image: partnercars/notificaciones-service:local
+    ports:
+      - "8185:8185"
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/notificaciones_db?allowPublicKeyRetrieval=true&useSSL=false
+      MAIL_HOST: mailpit
+      MAIL_PORT: "1025"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+volumes:
+  mysql-data:

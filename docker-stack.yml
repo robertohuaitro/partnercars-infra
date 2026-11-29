@@ -1,0 +1,184 @@
+version: "3.9"
+
+x-despliegue: &despliegue
+  replicas: 2
+  placement:
+    constraints:
+      - node.role == ${ROL_SERVICIOS:-worker}
+  update_config:
+    parallelism: 1
+    delay: 10s
+    order: start-first
+    failure_action: rollback
+    monitor: 60s
+  rollback_config:
+    parallelism: 1
+    order: start-first
+  restart_policy:
+    condition: on-failure
+    delay: 10s
+  resources:
+    limits:
+      cpus: "0.50"
+      memory: 512M
+    reservations:
+      memory: 256M
+
+x-salud: &salud
+  interval: 15s
+  timeout: 3s
+  retries: 3
+  start_period: 180s
+
+services:
+  edge:
+    image: nginx:1.30.8-alpine
+    ports:
+      - "80:80"
+    environment:
+      ORIGIN_SECRET: ${ORIGIN_SECRET:?Falta ORIGIN_SECRET}
+    configs:
+      - source: edge_conf
+        target: /etc/nginx/templates/default.conf.template
+    networks:
+      - backend
+    deploy:
+      <<: *despliegue
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
+
+  mysql:
+    image: mysql:8.4.7
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Falta MYSQL_ROOT_PASSWORD}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:?Falta AUTH_DB_PASSWORD}
+      CATALOGO_DB_PASSWORD: ${CATALOGO_DB_PASSWORD:?Falta CATALOGO_DB_PASSWORD}
+      FINANCIAMIENTO_DB_PASSWORD: ${FINANCIAMIENTO_DB_PASSWORD:?Falta FINANCIAMIENTO_DB_PASSWORD}
+      CONTENIDO_DB_PASSWORD: ${CONTENIDO_DB_PASSWORD:?Falta CONTENIDO_DB_PASSWORD}
+      NOTIFICACIONES_DB_PASSWORD: ${NOTIFICACIONES_DB_PASSWORD:?Falta NOTIFICACIONES_DB_PASSWORD}
+    configs:
+      - source: db_init
+        target: /docker-entrypoint-initdb.d/01-crear-bases.sh
+        mode: 0555
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+        delay: 10s
+      resources:
+        limits:
+          memory: 768M
+
+  auth:
+    image: ${REGISTRY:-partnercars}/auth-service:${TAG:-latest}
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/auth_db?allowPublicKeyRetrieval=true&useSSL=false
+      DB_PASSWORD: ${AUTH_DB_PASSWORD:?Falta AUTH_DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Falta JWT_SECRET}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Falta ADMIN_PASSWORD}
+      LOGGING_LEVEL_CL_PARTNERCARS: INFO
+    healthcheck: *salud
+    networks:
+      - backend
+    deploy: *despliegue
+
+  catalogo:
+    image: ${REGISTRY:-partnercars}/catalogo-service:${TAG:-latest}
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/catalogo_db?allowPublicKeyRetrieval=true&useSSL=false
+      DB_PASSWORD: ${CATALOGO_DB_PASSWORD:?Falta CATALOGO_DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Falta JWT_SECRET}
+      LOGGING_LEVEL_CL_PARTNERCARS: INFO
+    healthcheck: *salud
+    networks:
+      - backend
+    deploy: *despliegue
+
+  financiamiento:
+    image: ${REGISTRY:-partnercars}/financiamiento-service:${TAG:-latest}
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/financiamiento_db?allowPublicKeyRetrieval=true&useSSL=false
+      DB_PASSWORD: ${FINANCIAMIENTO_DB_PASSWORD:?Falta FINANCIAMIENTO_DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Falta JWT_SECRET}
+      SQS_ENABLED: ${SQS_ENABLED:-false}
+      SQS_QUEUE_URL: ${SQS_QUEUE_URL:-}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      LOGGING_LEVEL_CL_PARTNERCARS: INFO
+    healthcheck: *salud
+    networks:
+      - backend
+    deploy: *despliegue
+
+  contenido:
+    image: ${REGISTRY:-partnercars}/contenido-service:${TAG:-latest}
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/contenido_db?allowPublicKeyRetrieval=true&useSSL=false
+      DB_PASSWORD: ${CONTENIDO_DB_PASSWORD:?Falta CONTENIDO_DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Falta JWT_SECRET}
+      LOGGING_LEVEL_CL_PARTNERCARS: INFO
+    healthcheck: *salud
+    networks:
+      - backend
+    deploy: *despliegue
+
+  notificaciones:
+    image: ${REGISTRY:-partnercars}/notificaciones-service:${TAG:-latest}
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/notificaciones_db?allowPublicKeyRetrieval=true&useSSL=false
+      DB_PASSWORD: ${NOTIFICACIONES_DB_PASSWORD:?Falta NOTIFICACIONES_DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Falta JWT_SECRET}
+      MAIL_HOST: mailpit
+      MAIL_PORT: "1025"
+      LOGGING_LEVEL_CL_PARTNERCARS: INFO
+    healthcheck: *salud
+    networks:
+      - backend
+    deploy: *despliegue
+
+  mailpit:
+    image: axllent/mailpit:v1.33.1
+    ports:
+      - "8025:8025"
+    networks:
+      - backend
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == ${ROL_SERVICIOS:-worker}
+      restart_policy:
+        condition: on-failure
+        delay: 10s
+      resources:
+        limits:
+          memory: 128M
+
+networks:
+  backend:
+    driver: overlay
+
+volumes:
+  mysql-data:
+
+configs:
+  edge_conf:
+    name: partnercars_edge_${EDGE_CONF_VERSION:-1}
+    file: ./edge/default.conf.template
+  db_init:
+    name: partnercars_db_init_${DB_INIT_VERSION:-1}
+    file: ./db/crear-bases.sh
