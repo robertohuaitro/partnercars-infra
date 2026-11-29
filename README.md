@@ -299,10 +299,10 @@ la Lambda las procesa en lotes; las métricas quedan en CloudWatch.
 curl -s -o /dev/null -w '%{http_code}\n' <ApiUrl>/vehiculos
 curl -s -o /dev/null -w '%{http_code}\n' http://<ManagerIpPublica>/vehiculos
 curl -s -o /dev/null -w '%{http_code}\n' <ApiUrl>/usuarios
-for i in $(seq 1 10); do curl -s -o /dev/null -w '%{http_code} ' <ApiUrl>/preguntas-frecuentes; done
+seq 1 200 | xargs -P 100 -I{} curl -s -o /dev/null -w '%{http_code}\n' <ApiUrl>/preguntas-frecuentes | sort | uniq -c
 ```
 
-Respuestas esperadas: 200, 403, 401 y, en la ráfaga, varios 429.
+Respuestas esperadas: 200, 403, 401 y, en la ráfaga de 200 pedidos con 100 en paralelo, una parte con 429. AWS aplica el límite de forma distribuida: con unos pocos pedidos seguidos no alcanza a notarse.
 
 ## 8. Decisiones del clúster
 
