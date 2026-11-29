@@ -84,6 +84,16 @@ Resources:
       ToPort: 4789
       Description: Trafico de la red overlay (VXLAN)
 
+  IngresoSshInterno:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !GetAtt GrupoSeguridad.GroupId
+      SourceSecurityGroupId: !GetAtt GrupoSeguridad.GroupId
+      IpProtocol: tcp
+      FromPort: 22
+      ToPort: 22
+      Description: SSH desde el manager hacia los otros nodos
+
   PlantillaNodo:
     Type: AWS::EC2::LaunchTemplate
     Properties:
