@@ -11,11 +11,22 @@ secreto() {
   gh secret set "$2" --repo "$CUENTA/$1"
 }
 
+credencial() {
+  python3 -I -c 'import configparser, os, sys
+c = configparser.ConfigParser()
+c.read(os.path.expanduser("~/.aws/credentials"))
+print(c["default"][sys.argv[1]].strip(), end="")' "$1"
+}
+
 credenciales_aws() {
+  if [ ! -s "$HOME/.aws/credentials" ]; then
+    echo "Falta ~/.aws/credentials: copia ahí el bloque de AWS Details > AWS CLI" >&2
+    exit 1
+  fi
   for repo in "${SERVICIOS[@]}" "$INFRA" "$EVALUADOR"; do
-    aws configure get aws_access_key_id | tr -d '\n' | secreto "$repo" AWS_ACCESS_KEY_ID
-    aws configure get aws_secret_access_key | tr -d '\n' | secreto "$repo" AWS_SECRET_ACCESS_KEY
-    aws configure get aws_session_token | tr -d '\n' | secreto "$repo" AWS_SESSION_TOKEN
+    credencial aws_access_key_id | secreto "$repo" AWS_ACCESS_KEY_ID
+    credencial aws_secret_access_key | secreto "$repo" AWS_SECRET_ACCESS_KEY
+    credencial aws_session_token | secreto "$repo" AWS_SESSION_TOKEN
   done
   echo "Credenciales de la sesión del lab cargadas en los 7 repos"
 }
@@ -28,9 +39,7 @@ mi_ip() {
 }
 
 api_url() {
-  local url
-  url=$(aws cloudformation describe-stacks --stack-name partnercars-api \
-    --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text)
+  local url="${1:?Uso: scripts/configurar-secretos.sh api <ApiUrl>}"
   gh variable set API_URL --repo "$CUENTA/$EVALUADOR" --body "$url"
   echo "API_URL = $url"
 }
@@ -57,6 +66,6 @@ case "${1:-sesion}" in
   sesion) credenciales_aws ;;
   inicial) inicial; credenciales_aws ;;
   ip) mi_ip ;;
-  api) api_url ;;
-  *) echo "Uso: scripts/configurar-secretos.sh [sesion|inicial|ip|api]" >&2; exit 1 ;;
+  api) api_url "${2:-}" ;;
+  *) echo "Uso: scripts/configurar-secretos.sh [sesion|inicial|ip|api <ApiUrl>]" >&2; exit 1 ;;
 esac

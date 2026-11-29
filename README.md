@@ -171,7 +171,7 @@ Las credenciales cambian en cada sesión del lab.
    ```
 5. Corre el pipeline de los 5 servicios (push a `main` de cada uno): publican sus imágenes en ECR.
 6. Vuelve a correr **Infraestructura**: despliega el stack y siembra los datos iniciales.
-7. Deja la URL del gateway en el repo de la Lambda: `scripts/configurar-secretos.sh api`.
+7. Deja la URL del gateway en el repo de la Lambda: `scripts/configurar-secretos.sh api <ApiUrl>`.
 
 ### En cada sesión del lab
 
