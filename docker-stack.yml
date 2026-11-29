@@ -63,7 +63,7 @@ services:
         target: /docker-entrypoint-initdb.d/01-crear-bases.sh
         mode: 0555
     volumes:
-      - mysql-data:/var/lib/mysql
+      - datos-mysql:/var/lib/mysql
     networks:
       - backend
     healthcheck:
@@ -173,7 +173,7 @@ networks:
     driver: overlay
 
 volumes:
-  mysql-data:
+  datos-mysql:
 
 configs:
   edge_conf:

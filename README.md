@@ -73,6 +73,8 @@ partnercars-infra/
 ├── scripts/
 │   ├── configurar-secretos.sh  carga en GitHub los secretos y las credenciales del lab
 │   └── sembrar.sh              datos iniciales por la API (sin duplicar)
+├── e2e/
+│   └── PartnerCars-E2E.postman_collection.json  prueba de extremo a extremo por el API Gateway
 └── .github/workflows/infra.yml validar → provisionar → desplegar stack → configurar
 ```
 
@@ -255,7 +257,35 @@ el vehículo, aplica la regla, cambia el estado de la solicitud y pide a `notifi
   entregue dos veces.
 - El productor solo publica en AWS (`SQS_ENABLED=true` en el stack); en local escribe el evento en el log.
 
-## 6. Protección del backend
+## 6. Prueba de extremo a extremo y de carga
+
+La colección `e2e/PartnerCars-E2E.postman_collection.json` recorre el sistema completo por el API Gateway. Antes de
+correrla con el Collection Runner, completa sus variables `baseUrl` (salida `ApiUrl`), `adminPassword` e
+`ipCluster` (salida `ManagerIpPublica`).
+
+| Paso | Qué comprueba |
+|---|---|
+| Login, vehículo `DISPONIBLE` y entidad | auth, catálogo y financiamiento responden por el gateway |
+| Solicitud con pie del 30 % | financiamiento responde 201 `PENDIENTE` y publica en la cola |
+| Consulta tras unos segundos | La Lambda la evaluó: `EN_EVALUACION` |
+| Notificaciones del cliente | La Lambda pidió el correo: notificación `ENVIADA` y el correo en Mailpit |
+| Solicitud con pie del 5 % | La Lambda la dejó `RECHAZADA` |
+| Protección del backend | 401 sin token y 403 directo a la IP del clúster |
+
+Escenarios de carga para comparar (con `hey` desde tu máquina):
+
+```bash
+hey -z 30s -c 20 <ApiUrl>/vehiculos
+docker service scale partnercars_catalogo=4
+hey -z 30s -c 50 <ApiUrl>/vehiculos
+docker service scale partnercars_catalogo=2
+```
+
+`hey` informa el promedio, los percentiles y los códigos de respuesta: con más réplicas, la misma carga debe
+responder igual o mejor y sin 5xx. Para la cola, crear varias solicitudes seguidas muestra cómo SQS las absorbe y
+la Lambda las procesa en lotes; las métricas quedan en CloudWatch.
+
+## 7. Protección del backend
 
 - El **API Gateway** es la única entrada. Agrega la cabecera `X-Origin-Verify` con un valor secreto, y el edge
   responde **403** a lo que llegue sin ella: llamar directo a la IP del clúster no sirve.
@@ -274,7 +304,7 @@ for i in $(seq 1 10); do curl -s -o /dev/null -w '%{http_code} ' <ApiUrl>/pregun
 
 Respuestas esperadas: 200, 403, 401 y, en la ráfaga, varios 429.
 
-## 7. Decisiones del clúster
+## 8. Decisiones del clúster
 
 | Decisión | Escalabilidad | Disponibilidad | Mantenibilidad |
 |---|---|---|---|

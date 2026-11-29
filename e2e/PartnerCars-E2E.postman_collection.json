@@ -1,0 +1,316 @@
+{
+  "info": {
+    "name": "PartnerCars E2E",
+    "description": "Prueba de extremo a extremo por el API Gateway: solicitud de financiamiento → SQS → Lambda evaluador → catálogo, financiamiento y notificaciones. Antes de correrla, completa baseUrl (URL del API Gateway), adminPassword e ipCluster (Elastic IP del manager).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "" },
+    { "key": "adminPassword", "value": "" },
+    { "key": "ipCluster", "value": "" },
+    { "key": "emailCliente", "value": "cliente.e2e@partnercars.cl" },
+    { "key": "esperaEvaluacionMs", "value": "15000" },
+    { "key": "token", "value": "" },
+    { "key": "vehiculoId", "value": "" },
+    { "key": "precio", "value": "" },
+    { "key": "entidadId", "value": "" },
+    { "key": "pieAprobable", "value": "" },
+    { "key": "montoAprobable", "value": "" },
+    { "key": "pieRechazado", "value": "" },
+    { "key": "montoRechazado", "value": "" },
+    { "key": "solicitudAprobable", "value": "" },
+    { "key": "solicitudRechazada", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Flujo de una solicitud",
+      "item": [
+        {
+          "name": "Login admin (guarda el token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 con token', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.collectionVariables.set('token', pm.response.json().token);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"{{adminPassword}}\"\n}"
+            },
+            "url": "{{baseUrl}}/login"
+          }
+        },
+        {
+          "name": "Vehículos disponibles (elige uno)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 con al menos un vehículo DISPONIBLE', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const vehiculos = pm.response.json();",
+                  "    pm.expect(vehiculos.length).to.be.above(0);",
+                  "    const elegido = vehiculos[0];",
+                  "    pm.expect(elegido.estado).to.eql('DISPONIBLE');",
+                  "    pm.collectionVariables.set('vehiculoId', elegido.id);",
+                  "    pm.collectionVariables.set('precio', elegido.precio);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/vehiculos?estado=DISPONIBLE"
+          }
+        },
+        {
+          "name": "Entidades financieras (elige una)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 con al menos una entidad', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const entidades = pm.response.json();",
+                  "    pm.expect(entidades.length).to.be.above(0);",
+                  "    pm.collectionVariables.set('entidadId', entidades[0].id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/entidades-financieras"
+          }
+        },
+        {
+          "name": "Crear solicitud con pie del 30 % (201, PENDIENTE)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const precio = Number(pm.collectionVariables.get('precio'));",
+                  "const pie = Math.ceil(precio * 0.30);",
+                  "pm.collectionVariables.set('pieAprobable', pie);",
+                  "pm.collectionVariables.set('montoAprobable', precio - pie);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 y nace PENDIENTE', () => {",
+                  "    pm.response.to.have.status(201);",
+                  "    pm.expect(pm.response.json().estado).to.eql('PENDIENTE');",
+                  "    pm.collectionVariables.set('solicitudAprobable', pm.response.json().id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"entidadFinancieraId\": {{entidadId}},\n  \"vehiculoId\": {{vehiculoId}},\n  \"rutCliente\": \"12345678-K\",\n  \"nombreCliente\": \"Cliente E2E\",\n  \"emailCliente\": \"{{emailCliente}}\",\n  \"montoSolicitado\": {{montoAprobable}},\n  \"pie\": {{pieAprobable}},\n  \"cuotas\": 48\n}"
+            },
+            "url": "{{baseUrl}}/solicitudes"
+          }
+        },
+        {
+          "name": "La Lambda la dejó EN_EVALUACION",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, Number(pm.collectionVariables.get('esperaEvaluacionMs')));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 y EN_EVALUACION', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json().estado).to.eql('EN_EVALUACION');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/solicitudes/{{solicitudAprobable}}"
+          }
+        },
+        {
+          "name": "Se notificó al cliente",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Hay una notificación ENVIADA para la solicitud', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const referencia = 'solicitud:' + pm.collectionVariables.get('solicitudAprobable');",
+                  "    const notificacion = pm.response.json().find(n => n.referencia === referencia);",
+                  "    pm.expect(notificacion, 'notificación de ' + referencia).to.not.be.undefined;",
+                  "    pm.expect(notificacion.estado).to.eql('ENVIADA');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/notificaciones?destinatario={{emailCliente}}"
+          }
+        },
+        {
+          "name": "Crear solicitud con pie del 5 % (201, PENDIENTE)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const precio = Number(pm.collectionVariables.get('precio'));",
+                  "const pie = Math.floor(precio * 0.05);",
+                  "pm.collectionVariables.set('pieRechazado', pie);",
+                  "pm.collectionVariables.set('montoRechazado', precio - pie);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 y nace PENDIENTE', () => {",
+                  "    pm.response.to.have.status(201);",
+                  "    pm.expect(pm.response.json().estado).to.eql('PENDIENTE');",
+                  "    pm.collectionVariables.set('solicitudRechazada', pm.response.json().id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"entidadFinancieraId\": {{entidadId}},\n  \"vehiculoId\": {{vehiculoId}},\n  \"rutCliente\": \"12345678-K\",\n  \"nombreCliente\": \"Cliente E2E\",\n  \"emailCliente\": \"{{emailCliente}}\",\n  \"montoSolicitado\": {{montoRechazado}},\n  \"pie\": {{pieRechazado}},\n  \"cuotas\": 48\n}"
+            },
+            "url": "{{baseUrl}}/solicitudes"
+          }
+        },
+        {
+          "name": "La Lambda la dejó RECHAZADA",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, Number(pm.collectionVariables.get('esperaEvaluacionMs')));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 y RECHAZADA', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json().estado).to.eql('RECHAZADA');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/solicitudes/{{solicitudRechazada}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Protección del backend",
+      "item": [
+        {
+          "name": "Sin token responde 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401 sin token', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/solicitudes"
+          }
+        },
+        {
+          "name": "Directo a la IP del clúster responde 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403 sin la cabecera del gateway', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "http://{{ipCluster}}/vehiculos"
+          }
+        }
+      ]
+    }
+  ]
+}
