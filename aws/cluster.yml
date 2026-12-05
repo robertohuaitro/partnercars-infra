@@ -15,9 +15,10 @@ Parameters:
   TipoWorker:
     Type: String
     Default: t3.medium
-  ImagenBase:
-    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
-    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  ImagenNodo:
+    Type: AWS::EC2::Image::Id
+    Default: ami-03131b864b200af53
+    Description: AMI fija de Amazon Linux 2023; cambiarla recrea los 3 nodos
 
 Resources:
   GrupoSeguridad:
@@ -99,7 +100,7 @@ Resources:
     Properties:
       LaunchTemplateName: partnercars-nodo
       LaunchTemplateData:
-        ImageId: !Ref ImagenBase
+        ImageId: !Ref ImagenNodo
         KeyName: !Ref NombreLlave
         IamInstanceProfile:
           Name: LabInstanceProfile
