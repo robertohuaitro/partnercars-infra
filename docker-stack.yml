@@ -15,7 +15,7 @@ x-despliegue: &despliegue
     parallelism: 1
     order: start-first
   restart_policy:
-    condition: on-failure
+    condition: any
     delay: 10s
   resources:
     limits:
@@ -78,7 +78,7 @@ services:
         constraints:
           - node.role == manager
       restart_policy:
-        condition: on-failure
+        condition: any
         delay: 10s
       resources:
         limits:
@@ -162,7 +162,7 @@ services:
         constraints:
           - node.role == ${ROL_SERVICIOS:-worker}
       restart_policy:
-        condition: on-failure
+        condition: any
         delay: 10s
       resources:
         limits:
